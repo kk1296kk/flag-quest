@@ -111,9 +111,11 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 .sugg-item:hover,.sugg-item.active{background:var(--bg)}
 .sugg-item:first-child{border-radius:11px 11px 0 0}
 .sugg-item:last-child{border-radius:0 0 11px 11px}
-/* Feedback */
-.feedback{min-height:0;max-height:0;overflow:hidden;display:flex;flex-direction:column;padding:0 14px;border-radius:11px;font-size:13px;transition:all .25s ease;opacity:0}
-.feedback.show{min-height:44px;max-height:200px;padding:10px 14px;opacity:1;margin-bottom:4px}
+/* Feedback — fixed height slot so layout never shifts */
+.feedback-slot{height:52px;margin-bottom:8px;position:relative}
+.feedback{position:absolute;inset:0;display:flex;flex-direction:column;padding:0 14px;border-radius:11px;font-size:13px;transition:opacity .2s,background .2s;opacity:0;pointer-events:none}
+.feedback.show{opacity:1;pointer-events:auto;padding:10px 14px}
+.feedback.ok-fb.show,.feedback.bad-fb.show{opacity:1}
 .feedback.ok-fb{background:#edfaf4;color:var(--correct)}
 .feedback.bad-fb{background:#fdf2f2;color:var(--wrong)}
 .fb-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
@@ -152,6 +154,15 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 .hidden{display:none!important}
 ::-webkit-scrollbar{width:4px}
 ::-webkit-scrollbar-thumb{background:var(--border);border-radius:2px}
+/* Wrong answers review */
+.review-row{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--border);margin-bottom:7px}
+.review-flags{display:flex;align-items:center;gap:8px;flex-shrink:0}
+.review-flag{width:54px;height:auto;max-height:36px;object-fit:contain;border-radius:4px;box-shadow:0 1px 6px rgba(0,0,0,.12),0 0 0 1px rgba(0,0,0,.07)}
+.review-arrow{font-size:13px;color:var(--muted)}
+.review-text{flex:1;min-width:0}
+.review-wrong{font-size:12px;color:var(--wrong);font-weight:500}
+.review-correct{font-size:12px;color:var(--correct);font-weight:600}
+.review-type{font-size:10.5px;color:var(--muted);margin-top:1px}
 /* Leaderboard */
 .leaderboard{margin-top:20px;text-align:left}
 .lb-title{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:500;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between}
@@ -226,7 +237,12 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
           </div>
           <div class="w-opt" id="oSpeed" onclick="selMode('speed')">
             <span class="opt-icon">⚡</span>
-            <div class="opt-info"><div class="opt-title">Speed Round</div><div class="opt-desc">60 seconds — answer as many flags as you can</div></div>
+            <div class="opt-info"><div class="opt-title">Speed Round — Flags</div><div class="opt-desc">90 seconds — answer as many flags as you can</div></div>
+            <div class="opt-chk">✓</div>
+          </div>
+          <div class="w-opt" id="oSpeedMixed" onclick="selMode('speedMixed')">
+            <span class="opt-icon">⚡🔀</span>
+            <div class="opt-info"><div class="opt-title">Speed Round — Mixed</div><div class="opt-desc">90 seconds — flags and maps combined</div></div>
             <div class="opt-chk">✓</div>
           </div>
           <div class="w-opt" id="oStreak" onclick="selMode('streak')">
@@ -320,14 +336,16 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
         <button class="submit-btn" id="subBtn" onclick="submit()">Submit</button>
       </div>
 
-      <!-- Feedback -->
-      <div class="feedback" id="fb">
-        <div class="fb-row">
-          <div class="fb-left">
-            <span class="fb-text" id="fbTxt"></span>
-            <span class="fb-answer" id="fbAns"></span>
+      <!-- Feedback slot — fixed height, no layout shift -->
+      <div class="feedback-slot">
+        <div class="feedback" id="fb">
+          <div class="fb-row">
+            <div class="fb-left">
+              <span class="fb-text" id="fbTxt"></span>
+              <span class="fb-answer" id="fbAns"></span>
+            </div>
+            <button class="next-btn" id="nxtBtn" onclick="advance()">Next →</button>
           </div>
-          <button class="next-btn" id="nxtBtn" onclick="advance()">Next →</button>
         </div>
       </div>
       <span class="skip-link" id="skipLnk" onclick="skip()">Skip this one</span>
@@ -347,6 +365,13 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
         <div class="res-btns">
           <button class="menu-btn" onclick="goWelcome()">← Menu</button>
           <button class="restart-btn" onclick="restartSame()">Play Again</button>
+        </div>
+        <!-- Wrong answers review -->
+        <div id="wrongReview" class="hidden" style="margin-top:20px;text-align:left">
+          <div style="font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;font-weight:500;margin-bottom:10px">
+            ✗ Answers to Review (<span id="wrongCount">0</span>)
+          </div>
+          <div id="wrongReviewRows"></div>
         </div>
         <!-- Leaderboard — only shown for speed mode -->
         <div class="leaderboard hidden" id="leaderboard">
@@ -373,8 +398,9 @@ let gameMode = 'flagToCountry';
 let roundSize = 20;
 let queue = [], cur = null;
 let qi = 0, correct = 0, wrong = 0, streak = 0, best = 0, done = false;
-let speedTimer = null, speedSeconds = 60, speedAnswered = 0;
-let lastGuessedCountry = null; // for flag compare on wrong answer
+let speedTimer = null, speedSeconds = 90, speedAnswered = 0;
+let lastGuessedCountry = null;
+let wrongAnswers = []; // track for end-of-round review
 
 // D3 map
 let worldTopo = null;
@@ -427,6 +453,29 @@ const CAP_ALIASES = {
 const $ = id => document.getElementById(id);
 const show = id => $(id).classList.remove('hidden');
 const hide = id => $(id).classList.add('hidden');
+
+// Normalise: lowercase, strip diacritics, collapse whitespace
+function norm(s) {
+  return (s||'').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g,'')
+    .replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
+}
+
+// Fuzzy match: Levenshtein distance ≤ threshold
+function levenshtein(a,b){
+  const m=a.length,n=b.length;
+  const dp=Array.from({length:m+1},(_,i)=>Array.from({length:n+1},(_,j)=>i===0?j:j===0?i:0));
+  for(let i=1;i<=m;i++) for(let j=1;j<=n;j++)
+    dp[i][j]=a[i-1]===b[j-1]?dp[i-1][j-1]:1+Math.min(dp[i-1][j],dp[i][j-1],dp[i-1][j-1]);
+  return dp[m][n];
+}
+function fuzzyMatch(guess, target) {
+  const g=norm(guess), t=norm(target);
+  if(g===t) return true;
+  // Allow 1 error for names up to 8 chars, 2 for longer
+  const maxDist = t.length<=5?1:t.length<=10?2:3;
+  return levenshtein(g,t)<=maxDist;
+}
 
 // ────────────────────────────────────────────
 // INIT
@@ -594,12 +643,11 @@ function clearMapHighlight() {
 // ────────────────────────────────────────────
 function selMode(m) {
   gameMode = m;
-  ['oFTC','oMap','oMixed','oCapital','oSpeed','oStreak'].forEach(id => $(id).classList.remove('sel'));
-  const map = {flagToCountry:'oFTC',mapToCountry:'oMap',mixed:'oMixed',capital:'oCapital',speed:'oSpeed',streak:'oStreak'};
+  ['oFTC','oMap','oMixed','oCapital','oSpeed','oSpeedMixed','oStreak'].forEach(id => $(id).classList.remove('sel'));
+  const map = {flagToCountry:'oFTC',mapToCountry:'oMap',mixed:'oMixed',capital:'oCapital',speed:'oSpeed',speedMixed:'oSpeedMixed',streak:'oStreak'};
   $(map[m]).classList.add('sel');
   // Hide round selector for speed/streak
-  $(m==='speed'||m==='streak' ? 'roundRow' : 'roundRow').style.display =
-    (m==='speed'||m==='streak') ? 'none' : 'flex';
+  $('roundRow').style.display = (m==='speed'||m==='speedMixed'||m==='streak') ? 'none' : 'flex';
 }
 
 function adjR(d) { roundSize = Math.max(5, Math.min(50, roundSize+d)); $('rVal').textContent = roundSize; }
@@ -609,6 +657,7 @@ function adjR(d) { roundSize = Math.max(5, Math.min(50, roundSize+d)); $('rVal')
 // ────────────────────────────────────────────
 function startGame() {
   correct=0; wrong=0; streak=0; best=0; done=false;
+  wrongAnswers=[];
   updateScore();
   $('scoreBar').style.display = 'flex';
   hide('scWelcome'); show('scGame');
@@ -619,6 +668,7 @@ function startGame() {
 
 function restartSame() {
   correct=0; wrong=0; streak=0; best=0; done=false;
+  wrongAnswers=[];
   updateScore();
   hide('scResults'); show('scGame');
   buildQ();
@@ -628,13 +678,13 @@ function restartSame() {
 
 function setupModeUI() {
   // Progress bar visibility
-  if (gameMode==='speed'||gameMode==='streak') {
+  if (gameMode==='speed'||gameMode==='speedMixed'||gameMode==='streak') {
     hide('progRow');
   } else {
     show('progRow');
   }
   // Timer bar
-  if (gameMode==='speed') {
+  if (gameMode==='speed'||gameMode==='speedMixed') {
     show('timerBarWrap');
     $('timerDisplay').style.display='block';
     $('scoreBar').style.display='none';
@@ -647,10 +697,10 @@ function setupModeUI() {
   if (gameMode==='streak') {
     show('streakLive');
     $('streakLiveNum').textContent='0';
-    $('skipLnk').style.display='none'; // no skip in streak
+    $('skipLnk').style.display='none';
   } else {
     hide('streakLive');
-    $('skipLnk').style.display='block';
+    $('skipLnk').style.display = (gameMode==='speed'||gameMode==='speedMixed') ? 'none' : 'block';
   }
 }
 
@@ -659,6 +709,8 @@ function buildQ() {
   let pool;
   if (gameMode==='mapToCountry') {
     pool = [...mapCountries];
+  } else if (gameMode==='speedMixed') {
+    pool = [...countries];
   } else if (gameMode==='mixed') {
     // For map questions we only use mapCountries; flag questions use all countries
     pool = [...countries];
@@ -671,12 +723,18 @@ function buildQ() {
   pool.sort(()=>Math.random()-.5);
 
   if (gameMode==='streak') {
-    // Infinite shuffled loop
     queue = [];
     for (let i=0;i<500;i++) queue.push({...pool[i%pool.length]});
   } else if (gameMode==='speed') {
     queue = [];
     for (let i=0;i<300;i++) queue.push({...pool[i%pool.length]});
+  } else if (gameMode==='speedMixed') {
+    queue = [];
+    for (let i=0;i<300;i++) {
+      const c2 = pool[i%pool.length];
+      const useMap = c2.inTopo && Math.random()<0.5;
+      queue.push({...c2, type: useMap ? 'mapToCountry' : 'flagToCountry'});
+    }
   } else {
     queue = pool.slice(0, roundSize).map(c => {
       let type = gameMode;
@@ -695,7 +753,7 @@ function buildQ() {
 // SPEED TIMER
 // ────────────────────────────────────────────
 function startSpeedTimer() {
-  speedSeconds = 60; speedAnswered = 0;
+  speedSeconds = 90; speedAnswered = 0;
   clearInterval(speedTimer);
   updateTimerUI();
   speedTimer = setInterval(()=>{
@@ -711,7 +769,7 @@ function startSpeedTimer() {
 function updateTimerUI() {
   $('timerDisplay').textContent = speedSeconds + 's';
   $('timerDisplay').style.color = speedSeconds<=10 ? 'var(--wrong)' : 'var(--text)';
-  $('timerBarFill').style.width = (speedSeconds/60*100)+'%';
+  $('timerBarFill').style.width = (speedSeconds/90*100)+'%';
   $('timerBarFill').style.background = speedSeconds<=10 ? 'var(--wrong)' : 'var(--accent)';
 }
 
@@ -734,7 +792,7 @@ function renderQ() {
   if (gameMode==='mixed'&&!cur.type) cur.type='flagToCountry';
 
   // Determine effective type
-  const type = (gameMode==='mixed') ? cur.type :
+  const type = (gameMode==='mixed'||gameMode==='speedMixed') ? (cur.type||'flagToCountry') :
                (gameMode==='mapToCountry') ? 'mapToCountry' :
                (gameMode==='capital') ? 'capital' : 'flagToCountry';
   cur._type = type;
@@ -760,7 +818,7 @@ function renderQ() {
   $('mapWrap').style.display='none';
   $('capitalDisplay').style.display='none';
 
-  if (type==='flagToCountry'||type==='speed'||gameMode==='speed') {
+  if (type==='flagToCountry'||(gameMode==='speed')) {
     $('qLbl').textContent = 'Which country does this flag belong to?';
     $('flagWrap').style.display='block';
     $('skelFlag').style.display='block';
@@ -824,17 +882,23 @@ function checkAns(raw) {
   if (cur._type==='capital') {
     // Check against capital name
     correctAnswer = cur.capital;
-    const capLow = (cur.capital||'').toLowerCase();
-    const capAlts = (CAP_ALIASES[cur.capital]||[]).map(a=>a.toLowerCase());
-    isOk = g===capLow || capAlts.includes(g);
+    const capNorm = norm(cur.capital);
+    const capAlts = (CAP_ALIASES[cur.capital]||[]).map(norm);
+    const normG2 = norm(g);
+    isOk = normG2===capNorm || capAlts.includes(normG2) || fuzzyMatch(normG2, capNorm);
   } else {
     // Check country name
     correctAnswer = cur.name;
-    const alts = (ALIASES[cur.name]||[]).map(a=>a.toLowerCase());
-    isOk = g===cur.name.toLowerCase() || alts.includes(g);
+    const normName = norm(cur.name);
+    const alts = (ALIASES[cur.name]||[]).map(norm);
+    const normG = norm(g);
+    isOk = normG===normName || alts.includes(normG) || fuzzyMatch(normG, normName) || alts.some(a=>fuzzyMatch(normG,a));
     // Store guessed country for flag comparison
     if (!isOk) {
-      lastGuessedCountry = countries.find(c => c.name.toLowerCase()===g || (ALIASES[c.name]||[]).map(a=>a.toLowerCase()).includes(g)) || null;
+      lastGuessedCountry = countries.find(co => {
+        const cn=norm(co.name); const ca=(ALIASES[co.name]||[]).map(norm);
+        return normG===cn||ca.includes(normG);
+      }) || null;
     }
   }
 
@@ -851,6 +915,8 @@ function checkAns(raw) {
     if(gameMode==='speed') speedAnswered++;
   } else {
     wrong++; streak=0;
+    // Record for review
+    wrongAnswers.push({country:cur, guessed:lastGuessedCountry, type:cur._type, guessedText:raw});
     inp.classList.add('bad');
     inp.classList.add('shake');
     setTimeout(()=>inp.classList.remove('shake'),350);
@@ -878,15 +944,15 @@ function checkAns(raw) {
   updateScore();
   qi++;
 
-  if (gameMode!=='speed'&&gameMode!=='streak') {
+  if (gameMode!=='speed'&&gameMode!=='speedMixed'&&gameMode!=='streak') {
     $('pFill').style.width=(qi/queue.length*100)+'%';
     $('pCount').textContent=qi+' / '+queue.length;
   }
 }
 
 function advance() {
-  if (gameMode==='speed'&&speedSeconds<=0) return;
-  if (gameMode!=='speed'&&gameMode!=='streak'&&qi>=queue.length){showResults();return;}
+  if ((gameMode==='speed'||gameMode==='speedMixed')&&speedSeconds<=0) return;
+  if (gameMode!=='speed'&&gameMode!=='speedMixed'&&gameMode!=='streak'&&qi>=queue.length){showResults();return;}
   clearFlagCompare();
   renderQ();
 }
@@ -894,6 +960,7 @@ function advance() {
 function skip() {
   if (done||gameMode==='streak') return;
   done=true; wrong++; streak=0;
+  wrongAnswers.push({country:cur, guessed:null, type:cur._type, guessedText:'(skipped)'});
   $('gInput').disabled=true; $('subBtn').disabled=true;
   $('skipLnk').className='skip-link disabled';
   $('fbTxt').textContent='Skipped!';
@@ -946,21 +1013,24 @@ function showResults() {
   $('stP').textContent=pct+'%';
   $('stS').textContent=best;
 
-  if (gameMode==='speed') {
-    $('rSub').textContent=`You answered ${correct} correctly in 60 seconds`;
-    $('stP').textContent=correct; // repurpose as score
+  if (gameMode==='speed'||gameMode==='speedMixed') {
+    const modeLabel = gameMode==='speedMixed' ? 'mixed' : 'flags';
+    $('rSub').textContent=`You answered ${correct} correctly in 90 seconds (${modeLabel})`;
+    $('stP').textContent=correct;
     $('statsGrid').children[1].querySelector('.stat-lbl').textContent='Score';
     $('statsGrid').children[2].querySelector('.stat-lbl').textContent='Wrong';
     $('stS').textContent=wrong;
-    // Save to leaderboard and render
-    const newIdx = saveSpeedScore(correct, wrong);
+    const newIdx = saveSpeedScore(correct, wrong, gameMode);
     show('leaderboard');
     renderLeaderboard(newIdx);
+    renderWrongReview();
   } else if (gameMode==='streak') {
     $('rSub').textContent=`Your streak ended at ${best}`;
     hide('leaderboard');
+    renderWrongReview();
   } else {
     hide('leaderboard');
+    renderWrongReview();
     $('rSub').textContent='Here\'s how you did';
     $('statsGrid').children[1].querySelector('.stat-lbl').textContent='Accuracy';
     $('statsGrid').children[2].querySelector('.stat-lbl').textContent='Best Streak';
@@ -985,11 +1055,12 @@ function goWelcome() {
 const LB_KEY = 'flagquest_speed_lb';
 const LB_MAX = 10;
 
-function saveSpeedScore(score, wrong) {
+function saveSpeedScore(score, wrong, mode='speed') {
   let scores = getScores();
   const entry = {
     score,
     wrong,
+    mode: mode==='speedMixed'?'Mixed':'Flags',
     date: new Date().toLocaleDateString('en-AU', {day:'numeric',month:'short',year:'numeric'}),
     ts: Date.now(),
   };
@@ -1004,7 +1075,7 @@ function getScores() {
   try { return JSON.parse(localStorage.getItem(LB_KEY) || '[]'); } catch(e) { return []; }
 }
 
-function renderLeaderboard(newIdx) {
+function renderLeaderboard(newIdx=-1) {
   const scores = getScores();
   const lbRows = $('lbRows');
   if (!scores.length) {
@@ -1022,10 +1093,46 @@ function renderLeaderboard(newIdx) {
       ${rankHtml}
       <div class="lb-score">${s.score}</div>
       <div class="lb-meta">
-        <div class="lb-date">${s.date}</div>
+        <div class="lb-date">${s.date}${s.mode?' · '+s.mode:''}</div>
         <div class="lb-detail">${s.wrong} wrong</div>
       </div>
       ${isNew ? '<span class="lb-new-badge">NEW</span>' : ''}
+    </div>`;
+  }).join('');
+}
+
+function renderWrongReview() {
+  const rows = wrongAnswers;
+  if (!rows.length) { hide('wrongReview'); return; }
+  show('wrongReview');
+  $('wrongCount').textContent = rows.length;
+  $('wrongReviewRows').innerHTML = rows.map(r => {
+    const c = r.country;
+    const g = r.guessed;
+    const isSkip = !g && r.guessedText==='(skipped)';
+    // Only show flag comparison if there's a guessed country and it's not capital mode
+    const showFlags = r.type!=='capital' && (g || !isSkip);
+    let flagsHtml = '';
+    if (showFlags && g) {
+      flagsHtml = `<div class="review-flags">
+        <img class="review-flag" src="${g.flagThumb}" alt="${g.name}" title="${g.name}">
+        <span class="review-arrow">→</span>
+        <img class="review-flag" src="${c.flagThumb}" alt="${c.name}" title="${c.name}">
+      </div>`;
+    } else if (showFlags) {
+      flagsHtml = `<div class="review-flags">
+        <img class="review-flag" src="${c.flagThumb}" alt="${c.name}">
+      </div>`;
+    }
+    const typeLabel = r.type==='capital'?'Capital':r.type==='mapToCountry'?'Map':'Flag';
+    const guessLabel = isSkip ? 'Skipped' : (r.type==='capital' ? r.guessedText : (g?g.name:r.guessedText));
+    return `<div class="review-row">
+      ${flagsHtml}
+      <div class="review-text">
+        <div class="review-wrong">✗ ${guessLabel}</div>
+        <div class="review-correct">✓ ${r.type==='capital'?c.capital:c.name}</div>
+        <div class="review-type">${typeLabel} question · ${c.region}</div>
+      </div>
     </div>`;
   }).join('');
 }
@@ -1041,21 +1148,26 @@ function clearLeaderboard() {
 // ────────────────────────────────────────────
 $('gInput').addEventListener('input', e => {
   if(done) return;
-  const v=e.target.value.trim().toLowerCase(), sg=$('suggs');
-  if(!v||v.length<2){sg.classList.remove('show');return;}
+  const raw=e.target.value.trim(), sg=$('suggs');
+  if(!raw||raw.length<2){sg.classList.remove('show');return;}
+  const v=norm(raw);
 
   let pool;
   if (cur && cur._type==='capital') {
-    // Suggest capital cities
-    pool = countries.filter(c=>c.capital&&c.capital.toLowerCase().startsWith(v))
-      .slice(0,7).map(c=>({label:c.capital, value:c.capital}));
+    pool = countries.filter(co=>{
+      if(!co.capital) return false;
+      const cn=norm(co.capital);
+      return cn.startsWith(v) && raw.length > co.capital.length/2;
+    }).slice(0,7).map(co=>({label:co.capital, value:co.capital}));
   } else {
-    pool = countries.filter(c=>c.name.toLowerCase().startsWith(v))
-      .slice(0,7).map(c=>({label:c.name, value:c.name}));
+    pool = countries.filter(co=>{
+      const cn=norm(co.name);
+      return cn.startsWith(v) && raw.length > co.name.length/2;
+    }).slice(0,7).map(co=>({label:co.name, value:co.name}));
   }
 
   if(!pool.length){sg.classList.remove('show');return;}
-  sg.innerHTML=pool.map(p=>`<div class="sugg-item" data-v="${p.value}" onclick="pickS('${p.value.replace(/'/g,"\\'")}')">${p.label}</div>`).join('');
+  sg.innerHTML=pool.map(p=>`<div class="sugg-item" data-v="${p.value}" onclick="pickS('${p.value.replace(/'/g,"\'")}')">${p.label}</div>`).join('');
   sg.classList.add('show');
 });
 
